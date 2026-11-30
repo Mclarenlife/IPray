@@ -57,6 +57,8 @@ shutil.copy2(old_bundle, backup/old_bundle.name)
 old_link = os.readlink(link) if link.is_symlink() else None
 if link.exists() and not link.is_symlink(): raise RuntimeError('Existing non-symlink app path')
 unit_existed = unit.exists()
+was_active = subprocess.run(['systemctl','is-active','--quiet','ipray']).returncode == 0
+was_enabled = subprocess.run(['systemctl','is-enabled','--quiet','ipray']).returncode == 0
 if unit_existed: shutil.copy2(unit,backup/'ipray.service')
 for file in html_files:
     target=backup/'pages'/file.relative_to(site)
@@ -83,7 +85,9 @@ def restore():
         if link.is_symlink(): link.unlink()
     if unit_existed:
         shutil.copy2(backup/'ipray.service',unit)
-        run('systemctl','daemon-reload');run('systemctl','restart','ipray')
+        run('systemctl','daemon-reload')
+        run('systemctl','restart' if was_active else 'stop','ipray')
+        run('systemctl','enable' if was_enabled else 'disable','ipray')
     else:
         subprocess.run(['systemctl','disable','--now','ipray'],check=False)
     run('nginx','-t');run('systemctl','reload','nginx')
@@ -95,7 +99,7 @@ for file in html_files:
     lines.append('cp -p '+shlex.quote(str(saved))+' '+shlex.quote(str(file)))
     if Path(str(saved)+'.gz').exists():lines.append('cp -p '+shlex.quote(str(saved)+'.gz')+' '+shlex.quote(str(file)+'.gz'))
 if old_link:lines.append('ln -sfn '+shlex.quote(old_link)+' /opt/ipray/current')
-if unit_existed:lines.extend(['cp -p '+shlex.quote(str(backup/'ipray.service'))+' '+str(unit),'systemctl daemon-reload','systemctl restart ipray'])
+if unit_existed:lines.extend(['cp -p '+shlex.quote(str(backup/'ipray.service'))+' '+str(unit),'systemctl daemon-reload','systemctl '+('restart' if was_active else 'stop')+' ipray','systemctl '+('enable' if was_enabled else 'disable')+' ipray'])
 else:lines.append('systemctl disable --now ipray')
 lines.extend(['nginx -t','systemctl reload nginx'])
 (backup/'rollback.sh').write_text('\n'.join(lines)+'\n');(backup/'rollback.sh').chmod(0o700)
@@ -119,7 +123,13 @@ try:
     new_conf=original_conf.replace('    location / {', '\n'+snippet+'\n    location / {',1)
     atomic(conf,new_conf.encode())
     run('nginx','-t');run('systemctl','reload','nginx')
-    with urllib.request.urlopen('http://127.0.0.1/ipray/',timeout=4) as r:assert r.status==200
+    routed=False
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen('http://127.0.0.1/ipray/',timeout=4) as r:routed=r.status==200
+            if routed:break
+        except Exception:time.sleep(.25)
+    assert routed,'Nginx subsite route did not become healthy'
     # Install new immutable assets first; references are switched only afterward.
     atomic(site/new_url.lstrip('/'),new_bundle)
     atomic(Path(str(site/new_url.lstrip('/'))+'.gz'),gzip.compress(new_bundle))
