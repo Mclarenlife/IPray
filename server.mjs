@@ -55,17 +55,29 @@ async function queryAdvanced(ip,fetcher) {
   } catch { return null; }
 }
 
-async function queryGeo(ip, fetcher) {
+export function createIPAPIClient(fetcher, key=process.env.IPAPI_KEY, clock=Date.now) {
+  let cooldownUntil=0;
+  return async ip=>{
+    if(clock()<cooldownUntil)return null;
+    const response=await fetcher('https://api.ipapi.is/',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({q:ip,...(key?{key}:{})}),signal:AbortSignal.timeout(6000),redirect:'error'});
+    if(response.status===429||response.status===403){
+      const seconds=Number(response.headers.get('retry-after'));
+      const midnight=Math.ceil((new Date(clock()).setUTCHours(24,0,0,0)-clock())/1000);
+      cooldownUntil=clock()+Math.max(60,Math.min(86400,seconds>0?seconds:key?300:midnight))*1000;
+    }
+    return response;
+  };
+}
+
+async function queryGeo(ip, fetcher, ipapi) {
   const cached = cache.get(ip); if (cached && cached.expires > Date.now()) return cached.data;
   if (inFlight.has(ip)) return inFlight.get(ip);
   const query = (async () => {
-    const primary = new URL('https://api.ipapi.is/'); primary.searchParams.set('q', ip);
-    if (process.env.IPAPI_KEY) primary.searchParams.set('key', process.env.IPAPI_KEY);
-    const providers = [['IPAPI.is', primary.href], ['IP.sb', `https://api.ip.sb/geoip/${encodeURIComponent(ip)}`]];
+    const providers = [['IPAPI.is', null], ['IP.sb', `https://api.ip.sb/geoip/${encodeURIComponent(ip)}`]];
     for (const [provider, url] of providers) {
       try {
-        const response = await fetcher(url, { signal:AbortSignal.timeout(6000), headers:{ Accept:'application/json', 'User-Agent':'IPRay/1.0 (+https://github.com/jason5ng32/MyIP)' }, redirect:'error' });
-        if (!response.ok) continue;
+        const response = provider==='IPAPI.is'?await ipapi(ip):await fetcher(url, { signal:AbortSignal.timeout(6000), headers:{ Accept:'application/json', 'User-Agent':'IPRay/1.0 (+https://github.com/jason5ng32/MyIP)' }, redirect:'error' });
+        if (!response?.ok) continue;
         const body = await response.json();
         if (body.ip && body.ip !== ip && !ip.includes(':')) continue;
         const data = normalizeGeo(body, provider);
@@ -81,6 +93,7 @@ async function queryGeo(ip, fetcher) {
 }
 
 export function createServer({ fetcher = fetch } = {}) {
+  const ipapi=createIPAPIClient(fetcher);
   return http.createServer(async (req, res) => {
     for (const [key, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(key,value);
     const send = (status, body) => { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
@@ -97,7 +110,7 @@ export function createServer({ fetcher = fetch } = {}) {
       if (limits.size >= 1000 && !limits.has(key)) return send(503,{error:'服务繁忙，请稍后重试'});
       limits.set(key,limit);
       if (limit.count > 30) { res.setHeader('Retry-After',String(Math.ceil((limit.expires-now)/1000))); return send(429,{error:'请求过于频繁，请稍后重试'}); }
-      try { return send(200,await queryGeo(ip,fetcher)); } catch(error) { return send(502,{error:error.message}); }
+      try { return send(200,await queryGeo(ip,fetcher,ipapi)); } catch(error) { return send(502,{error:error.message}); }
     }
     if (url.pathname.startsWith('/api/')) return send(404,{error:'接口不存在'});
     let pathname;try { pathname=decodeURIComponent(url.pathname); } catch { return send(400,{error:'无效路径'}); }

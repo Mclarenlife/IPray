@@ -1,6 +1,8 @@
 // IPRay diagnostics UI, AGPL-3.0-only, 2026-11-30.
 import { DEFAULT_LIST_MEMBERS, IMPORT_LISTS, SYSTEM_IMPORT_LIST } from '../data/connectivity-import-lists.js';
-import { sanitizeTargets, safeTarget, probeWebsite, STUN_SERVERS, probeSTUN, DNS_PROVIDERS, probeDNS, runSpeedTest } from './diagnostics.js';
+import { sanitizeTargets, safeTarget, STUN_SERVERS, probeSTUN, DNS_PROVIDERS, probeDNS, runSpeedWithFallback } from './diagnostics.js';
+import {connectivitySettings,restoreHistory,appendSample,sampleRounds,HISTORY_LIMIT} from './connectivity.js';
+import {requestId} from './compat.js';
 import { FLAG_LABELS, globePoint } from './quality.js';
 import { readResponse } from './network.js';
 
@@ -14,9 +16,13 @@ const builtins = new Set([...DEFAULT_LIST_MEMBERS,...IMPORT_LISTS.flatMap(l=>l.m
 export function initFeatures({ getState, displayIP, toast, openDialog }) {
   let targets=sanitizeTargets(DEFAULT_LIST_MEMBERS), websiteBusy=false, siteController=null;
   let siteResults=new Map(), rtcResults=[], dnsResults=[], rtcBusy=false, dnsBusy=false, speed=null, speedController=null;
+  let siteSettings=connectivitySettings(),activeRun=null,activeTargets=new Set(),finishedRound=0;
   const geoCache=new Map();
   let labels={}, land=null, currentGeo=null;
   try { const stored=localStorage.getItem('ipray.sites');if(stored!==null)targets=sanitizeTargets(JSON.parse(stored)); } catch {}
+  try {siteSettings=connectivitySettings(JSON.parse(localStorage.getItem('ipray.connectivity.settings')||'{}'));if(siteSettings.retain)siteResults=restoreHistory(JSON.parse(localStorage.getItem('ipray.connectivity.history')||'[]'),targets);}catch{}
+  function saveHistory(){try{localStorage.setItem('ipray.connectivity.settings',JSON.stringify(siteSettings));if(siteSettings.retain)localStorage.setItem('ipray.connectivity.history',JSON.stringify([...siteResults].filter(([url])=>targets.some(t=>t.url===url))));else localStorage.removeItem('ipray.connectivity.history');}catch{set('sites-progress','浏览器存储不可用，历史仅保留在当前页面');}}
+  window.addEventListener('pagehide',()=>{saveHistory();siteController?.abort();speedController?.abort();});
   readResponse('./data/list-labels.json').then(data=>labels=data).catch(()=>{});
   readResponse('./data/land.geojson').then(data=>{land=data;drawGlobe();}).catch(()=>set('map-label','地图资源暂不可用'));
   const save = () => {try {localStorage.setItem('ipray.sites',JSON.stringify(targets));}catch{toast('列表仅保存在当前页面，浏览器存储不可用');}};
@@ -28,32 +34,42 @@ export function initFeatures({ getState, displayIP, toast, openDialog }) {
   function renderSites() {
     const grid=$('site-grid');grid.replaceChildren();
     for(const target of targets){
-      const samples=siteResults.get(target.url)||[], last=samples.at(-1), good=samples.filter(s=>s.status==='ok');
+      const samples=siteResults.get(target.url)||[], last=samples.at(-1);
+      const running=websiteBusy&&activeTargets.has(target.url);
+      const run=running?activeRun:last?.run;
+      const current=samples.filter(s=>s.run===run),good=current.filter(s=>s.status==='ok');
       const card=el('article','card website-card');const heading=el('div','website-heading');heading.append(icon(target),el('h3','',target.name));
       const remove=btn('×',()=>{targets=targets.filter(t=>t.url!==target.url);save();renderSites();},'remove-site');remove.setAttribute('aria-label',`移除 ${target.name}`);remove.disabled=websiteBusy;heading.append(remove);
-      const body=el('div','website-status');const status=good.length?'已响应':last?({timeout:'请求超时',error:'未响应',cancelled:'已取消'})[last.status]:(websiteBusy?'检测中':'等待检测');
+      const body=el('div','website-status');const status=good.length?'已响应':current.at(-1)?({timeout:'请求超时',error:'未响应',cancelled:'已取消'})[current.at(-1).status]:(running?'检测中':'等待检测');
       body.append(el('span',good.length?'ok-text':last?'warn-text':'muted',status),el('strong','',good.length?`${Math.min(...good.map(s=>s.ms))} ms`:'—'));
-      const bars=el('div','website-bars');bars.setAttribute('aria-label',`${samples.length} 个样本，${good.length} 次响应`);
-      const max=Math.max(100,...good.map(s=>s.ms));for(const sample of samples){const bar=el('i',sample.status==='ok'?'ok':'failed');bar.style.height=`${sample.ms?Math.max(4,Math.min(25,sample.ms/max*25)):4}px`;bar.title=sample.ms?`${sample.ms} ms`:sample.status;bars.append(bar);}
-      const foot=el('div','website-foot');foot.append(el('small','',new URL(target.url).hostname));const retry=btn('重测',()=>checkSites([target]),'text-button');retry.disabled=websiteBusy;foot.append(retry);
-      card.append(heading,body,bars,foot);grid.append(card);
+      const bars=el('div','website-bars');bars.setAttribute('role','img');bars.setAttribute('aria-label',`${samples.length} 个历史样本，最近一轮组 ${good.length} 次响应`);
+      const max=Math.max(100,...samples.filter(s=>s.status==='ok').map(s=>s.ms));for(const sample of samples){const bar=el('i',(sample.status==='ok'?'ok':'failed')+(sample.run!==run?' past':''));bar.style.height=`${sample.ms?Math.max(4,Math.min(25,sample.ms/max*25)):4}px`;bar.title=`${new Date(sample.at).toLocaleString('zh-CN')} · 第 ${sample.round} 次 · ${sample.ms?sample.ms+' ms':({error:'未响应',timeout:'超时',cancelled:'已停止'})[sample.status]}`;bars.append(bar);}
+      if(running)for(let i=current.length;i<siteSettings.rounds;i++){const placeholder=el('i','pending');placeholder.title=`本轮第 ${i+1} 次待采样`;bars.append(placeholder);}
+      const caption=el('p','sample-caption',`${running?'本轮':'最近一轮组'} ${current.length}${running?` / ${siteSettings.rounds}`:''} 次 · 历史 ${samples.length} 次`);
+      const foot=el('div','website-foot');foot.append(el('small','',new URL(target.url).hostname));const history=btn('历史',()=>showSiteHistory(target),'text-button');history.disabled=!samples.length;foot.append(history);const retry=btn('重测',()=>checkSites([target]),'text-button');retry.disabled=websiteBusy;foot.append(retry);
+      card.append(heading,body,bars,caption,foot);grid.append(card);bars.scrollLeft=bars.scrollWidth;
     }
     const add=btn('+ 添加测试',showSiteManager,'add-site');add.disabled=websiteBusy;grid.append(add);
     $('manage-sites').disabled=websiteBusy;
+    $('site-rounds').disabled=websiteBusy;$('site-interval').disabled=websiteBusy;$('site-retain').disabled=websiteBusy;$('clear-sites-history').disabled=websiteBusy||![...siteResults.values()].some(s=>s.length);
+  }
+  function showSiteHistory(target){
+    const box=el('div','sample-history');box.append(el('p','',`${target.name} · 最近 ${HISTORY_LIMIT} 次采样；每格是一条真实请求结果。`));
+    const table=el('table'),head=el('tr');for(const label of ['时间','轮次','结果'])head.append(el('th','',label));table.append(head);
+    for(const sample of [...(siteResults.get(target.url)||[])].reverse()){const tr=el('tr');tr.append(el('td','',new Date(sample.at).toLocaleString('zh-CN')),el('td','',String(sample.round)),el('td',sample.ms?'ok-text':'warn-text',sample.ms?`${sample.ms} ms`:({error:'未响应',timeout:'超时',cancelled:'已停止'})[sample.status]));table.append(tr);}
+    box.append(table);openDialog(`${target.name} 采样历史`,box);
   }
   async function checkSites(list=targets) {
     if(websiteBusy)return;
+    if(!readSiteSettings())return;
     if(!list.length){toast('请先添加测试网站');return;}
     websiteBusy=true;siteController=new AbortController();$('check-sites').textContent='停止检测';
-    for(const item of list)siteResults.set(item.url,[]);renderSites();
-    const jobs=[...list];
+    activeRun=requestId();activeTargets=new Set(list.map(t=>t.url));finishedRound=0;
+    if(!siteSettings.retain)for(const item of list)siteResults.set(item.url,[]);
+    set('sites-progress',`正在采样 0 / ${siteSettings.rounds} 轮`);renderSites();
     try {
-      await Promise.all(Array.from({length:Math.min(4,jobs.length)},async()=>{
-        while(jobs.length&&!siteController.signal.aborted){const target=jobs.shift();for(let i=0;i<3&&!siteController.signal.aborted;i++){
-          const result=await probeWebsite(target.url,{signal:siteController.signal});siteResults.get(target.url).push(result);renderSites();
-        }}
-      }));
-    } finally {websiteBusy=false;siteController=null;$('check-sites').textContent='重新检测';renderSites();}
+      await sampleRounds(list,{...siteSettings,run:activeRun,signal:siteController.signal,onSample:(target,sample)=>{appendSample(siteResults,target.url,sample);renderSites();},onRound:round=>{finishedRound=round;set('sites-progress',`已采样 ${round} / ${siteSettings.rounds} 轮`);saveHistory();}});
+    } finally {const stopped=siteController.signal.aborted;websiteBusy=false;siteController=null;$('check-sites').textContent='重新检测';saveHistory();set('sites-progress',`${stopped?'已停止':'检测完成'} · ${finishedRound} / ${siteSettings.rounds} 轮 · ${siteSettings.retain?'历史已保留':'不保留历史'}`);renderSites();}
   }
   function showSiteManager() {
     const box=el('div','site-manager'), tabs=el('div','manager-tabs'), content=el('div','manager-content');
@@ -86,6 +102,14 @@ export function initFeatures({ getState, displayIP, toast, openDialog }) {
   }
   $('manage-sites').addEventListener('click',showSiteManager);
   $('check-sites').addEventListener('click',()=>websiteBusy?siteController.abort():checkSites());
+  $('site-rounds').value=siteSettings.rounds;$('site-interval').value=siteSettings.interval;$('site-retain').checked=siteSettings.retain;
+  function readSiteSettings(){
+    if(!$('site-rounds').checkValidity()){$('site-rounds').reportValidity();return false;}
+    siteSettings=connectivitySettings({rounds:$('site-rounds').value,interval:$('site-interval').value,retain:$('site-retain').checked});saveHistory();set('sites-progress',`设置已保存 · 下次 ${siteSettings.rounds} 轮 · ${siteSettings.retain?'每站保留最近 100 次':'下次检测替换旧数据'}`);
+    return true;
+  }
+  for(const id of ['site-rounds','site-interval','site-retain'])$(id).addEventListener('change',readSiteSettings);
+  $('clear-sites-history').addEventListener('click',()=>{siteResults.clear();saveHistory();renderSites();set('sites-progress','采样历史已清空');});
   renderSites();
   // Automatically run small reachability checks, never bandwidth or leak tests.
   setTimeout(()=>checkSites(),100);
@@ -128,10 +152,11 @@ export function initFeatures({ getState, displayIP, toast, openDialog }) {
   function renderSpeed(value){speed=value;for(const key of ['download','upload','latency','jitter'])set(`speed-${key}`,typeof value[key]==='number'?value[key].toFixed(1):'—');
     $('speed-progress').value=value.progress;
     const stage={latency:'延迟采样',download:'下载测速',upload:'上传测速'}[value.phase];
-    set('speed-status',`${value.status==='complete'?'测速完成':value.error||stage} · 已完成 ${(value.bytes/1e6).toFixed(2)} MB`);
+    const node=value.target==='server'?'本站服务器':'Cloudflare';
+    set('speed-status',`${value.status==='complete'?'测速完成':value.error||stage} · ${node}${value.fallbackFrom?'（Cloudflare 不可用，已自动切换）':''} · 已完成 ${(value.bytes/1e6).toFixed(2)} MB`);
   }
   $('start-speed').addEventListener('click',async()=>{if(speedController)return;speedController=new AbortController();$('start-speed').disabled=true;$('stop-speed').disabled=false;$('speed-target').disabled=true;
-    try{await runSpeedTest({signal:speedController.signal,onUpdate:renderSpeed,target:$('speed-target').value});}
+    try{await runSpeedWithFallback({signal:speedController.signal,onUpdate:renderSpeed,target:$('speed-target').value});}
     finally{speedController=null;$('start-speed').disabled=false;$('start-speed').textContent='重新测速';$('stop-speed').disabled=true;$('speed-target').disabled=false;}
   });
   $('stop-speed').addEventListener('click',()=>speedController?.abort());
@@ -162,7 +187,7 @@ export function initFeatures({ getState, displayIP, toast, openDialog }) {
     $('quality-flags').replaceChildren(...Object.entries(FLAG_LABELS).map(([key,label])=>row(label,quality?.flags?.[key]===true?'是':quality?.flags?.[key]===false?'否':'未提供')));
     renderPrivacy();
   }
-  function exportData(){const hidden=getState().hidden;return {connectivity:targets.map(t=>({name:t.name,url:t.url,samples:siteResults.get(t.url)||[]})),speed,
+  function exportData(){const hidden=getState().hidden;return {connectivitySettings:siteSettings,connectivity:targets.map(t=>({name:t.name,url:t.url,samples:siteResults.get(t.url)||[]})),speed,
     webrtc:rtcResults.map(r=>({...r,ip:displayIP(r.ip),addresses:r.addresses?.map(a=>({...a,address:displayIP(a.address)})),logs:hidden?['日志已隐藏']:r.logs})),dns:dnsResults.map(r=>({...r,ip:displayIP(r.ip)}))};}
   return {renderGeo,renderPrivacy,exportData};
 }

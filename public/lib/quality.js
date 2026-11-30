@@ -16,7 +16,10 @@ export function normalizeQuality(data = {}, provider = 'IPAPI.is') {
     return { provider, flags, score, type, method, abuse: ({none:'未检测到',low:'低',medium:'中',high:'高'})[level] || null };
   }
   if (provider !== 'IPAPI.is') return { provider, flags, score, type, method: '此数据源仅提供地理信息，未提供风险标记、原生性或质量分。' };
-  for (const [target,source] of Object.entries({isDatacenter:'is_datacenter',isMobile:'is_mobile',isProxy:'is_proxy',isVPN:'is_vpn',isTor:'is_tor',isAbuser:'is_abuser',isCrawler:'is_crawler'})) flags[target] = bool(data[source]);
+  for (const [target,source] of Object.entries({isDatacenter:'is_datacenter',isMobile:'is_mobile',isSatellite:'is_satellite',isProxy:'is_proxy',isVPN:'is_vpn',isTor:'is_tor',isAbuser:'is_abuser',isCrawler:'is_crawler'})) flags[target] = bool(data[source]);
+  if(typeof data.is_crawler==='string'&&data.is_crawler.trim())flags.isCrawler=true;
+  if(data.is_vpn!==null&&data.is_vpn!==undefined&&data.is_vpn!==false)flags.isVPN=Boolean(data.is_vpn);
+  if(data.egress_service?.type==='private_relay'&&/icloud|apple/i.test(data.egress_service.provider||''))flags.isRelay=true;
   const category = data.company?.type || data.asn?.type;
   type = flags.isMobile === true ? '移动网络' : flags.isDatacenter === true ? '托管 / 数据中心' : ({isp:'ISP 网络',business:'商业线路',hosting:'托管 / 数据中心',education:'教育网络',government:'政府网络'})[category] || null;
   // Missing flags never count as safe. This documented heuristic is NOT MyIP's private score.

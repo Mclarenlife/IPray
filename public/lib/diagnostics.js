@@ -1,6 +1,7 @@
 // AGPL-3.0-only. Connectivity and leak protocols adapted from MyIP.
 import { isValidIP, isUsablePublicIP } from './valid-ip.js';
 import { readResponse } from './network.js';
+import {requestId,requestScope} from './compat.js';
 
 export function safeTarget(value) {
   try {
@@ -26,15 +27,15 @@ export function sanitizeTargets(input) {
 
 export async function probeWebsite(url, { signal, timeout = 5000, fetcher = fetch, clock = () => performance.now() } = {}) {
   if (!safeTarget(url)) throw new Error('仅支持公网 HTTPS 地址');
-  const deadline = AbortSignal.timeout(timeout);
+  const deadline = requestScope(signal,timeout);
   const start = clock();
   try {
     // An opaque response proves HTTP reachability, not a successful HTTP status or account access.
-    await fetcher(url, { method: 'GET', mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+    await fetcher(url, { method: 'GET', mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal:deadline.signal });
     return { status: 'ok', ms: Math.max(1, Math.round(clock() - start)) };
   } catch {
-    return { status: signal?.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'error', ms: null };
-  }
+    return { status: signal?.aborted ? 'cancelled' : deadline.timedOut ? 'timeout' : 'error', ms: null };
+  } finally {deadline.close();}
 }
 
 export const STUN_SERVERS = [
@@ -94,9 +95,9 @@ export const DNS_PROVIDERS = [
   { id: 'myipstack', name: 'dns.myipstack.com', url: label => `https://${label}.dns.myipstack.com/getRemoteAddress?name=${label}`, format: 'text', parse: parseRemoteAddress },
   { id: 'fastly', name: 'fastly.com', url: label => `https://${label}.u.fastly-analytics.com/debug_resolver`, parse: data => data?.dns_resolver_info?.ip },
 ];
-export async function probeDNS(provider) {
+export async function probeDNS(provider, {reader=readResponse,id=requestId}={}) {
   try {
-    const data = await readResponse(provider.url(crypto.randomUUID().replaceAll('-','').slice(0,30)), { format: provider.format || 'json', timeoutMs: 8000 });
+    const data = await reader(provider.url(id()), { format: provider.format || 'json', timeoutMs: 8000 });
     const ip = provider.parse(data);
     if (!isUsablePublicIP(ip)) throw new Error('服务未返回有效的 DNS 出口 IP');
     return { id: provider.id, name: provider.name, status: 'ok', ip };
@@ -114,24 +115,27 @@ export async function runSpeedTest({ signal, onUpdate, target = 'cloudflare', fe
   const state = { target, status: 'running', phase: 'latency', download: null, upload: null, latency: null, jitter: null, bytes: 0, progress: 0, samples: [] };
   const update = () => onUpdate({ ...state, samples: [...state.samples] });
   const request = async (url, init = {}) => {
+    const scope=requestScope(signal,15000);
+    try {
     const start = clock();
-    const response = await fetcher(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    const response = await fetcher(url, { ...init, signal:scope.signal, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
     if (!response.ok) throw new Error(`测速节点返回 HTTP ${response.status}`);
     const body = await response.arrayBuffer();
     return { bytes: body.byteLength, ms: clock() - start };
+    } catch(error) {if(scope.timedOut)throw new Error('请求超时');throw error;}finally{scope.close();}
   };
   update();
   try {
     const delays = [];
     for (let i = 0; i < 5; i++) {
-      const result = await request(`${down}?bytes=0&nonce=${crypto.randomUUID()}`);
+      const result = await request(`${down}?bytes=0&nonce=${requestId()}`);
       delays.push(result.ms); Object.assign(state, latencyStats(delays)); state.progress = (i + 1) / 11 * 100; update();
     }
     for (const phase of ['download', 'upload']) {
       state.phase = phase; let totalBytes = 0, totalMs = 0;
       for (const size of phase === 'download' ? [1e6, 4e6, 8e6] : [250000, 1e6, 2e6]) {
         const result = phase === 'download'
-          ? await request(`${down}?bytes=${size}&nonce=${crypto.randomUUID()}`)
+          ? await request(`${down}?bytes=${size}&nonce=${requestId()}`)
           : await request(up, { method: 'POST', body: new Uint8Array(size) });
         if (phase === 'download' && result.bytes !== size) throw new Error('测速响应长度异常');
         const transferred = phase === 'download' ? result.bytes : size;
@@ -149,4 +153,14 @@ export async function runSpeedTest({ signal, onUpdate, target = 'cloudflare', fe
     state.error = signal.aborted ? '测速已停止，保留已完成的样本' : `测速未完成：${error instanceof TypeError?'节点不可达或跨域请求被拦截':error.name==='TimeoutError'?'请求超时':error.message}${target==='cloudflare'?'；可切换至本站服务器重试':''}`;
   }
   update(); return state;
+}
+
+export async function runSpeedWithFallback({target='auto',onUpdate,...options}) {
+  if(target!=='auto')return runSpeedTest({...options,target,onUpdate});
+  const primary=await runSpeedTest({...options,target:'cloudflare',onUpdate});
+  if(primary.status!=='error'||options.signal.aborted)return primary;
+  const fallbackReason=primary.error;
+  // Start a fresh measurement; never mix speeds/latency from two nodes.
+  return runSpeedTest({...options,target:'server',onUpdate:value=>onUpdate({...value,fallbackFrom:'cloudflare',fallbackReason})})
+    .then(value=>({...value,fallbackFrom:'cloudflare',fallbackReason}));
 }
