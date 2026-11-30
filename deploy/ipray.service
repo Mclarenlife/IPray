@@ -1,0 +1,28 @@
+[Unit]
+Description=IPRay IP and network dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ipray
+Group=ipray
+WorkingDirectory=/opt/ipray/current
+ExecStart=/opt/ipray/runtime/node-v24.22.3-linux-x64/bin/node server.mjs
+Environment=HOST=127.0.0.1
+Environment=PORT=19439
+Environment=TRUST_PROXY=loopback
+EnvironmentFile=-/etc/ipray.env
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

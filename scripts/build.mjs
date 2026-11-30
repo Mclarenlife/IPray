@@ -1,0 +1,14 @@
+import { mkdir, cp, readdir, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+await mkdir(path.join(root,'dist/source'),{recursive:true});
+await cp(path.join(root,'public'),path.join(root,'dist'),{recursive:true});
+await cp(path.join(root,'LICENSE'),path.join(root,'dist/LICENSE'));
+await cp(path.join(root,'THIRD_PARTY_NOTICES.md'),path.join(root,'dist/THIRD_PARTY_NOTICES.md'));
+const files=['public','scripts','tests','docs','design','deploy','.github','server.mjs','package.json','README.md','LICENSE','THIRD_PARTY_NOTICES.md','.env.example','.gitignore','.gitattributes','start.ps1'];
+const result=spawnSync('tar',['-czf',path.join(root,'dist/source/ipray-source.tar.gz'),'-C',root,...files],{stdio:'inherit',windowsHide:true});
+if(result.status!==0)throw new Error('Source archive could not be created. Ensure tar is installed.');
+await writeFile(path.join(root,'dist/build.json'),JSON.stringify({name:'IPRay',version:'1.0.0',builtAt:new Date().toISOString()},null,2));
+console.log(`Build complete: ${path.join(root,'dist')} (including complete corresponding source)`);

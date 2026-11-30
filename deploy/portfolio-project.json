@@ -1,0 +1,11 @@
+{
+  "id": "ipray",
+  "title": "IPRay",
+  "category": "Tools",
+  "year": "2026",
+  "color": "#d8e5ce",
+  "image": "/covers/ipray-v1.webp",
+  "url": "/ipray/",
+  "subtitle": "Your network, in focus.",
+  "description": "一个开放透明的 IP 与网络检测工作台。查看网络出口、多来源 IP、连接响应与 WebRTC 信息。"
+}
