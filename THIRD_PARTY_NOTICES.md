@@ -10,6 +10,9 @@
 - Source reuse with unchanged logic (line endings/trailing whitespace normalized): `common/valid-ip.js` → `public/lib/valid-ip.js`; `frontend/utils/ip/parse-trace.js` → `public/lib/parse-trace.js`.
 - Technical adaptation: `public/lib/network.js` adopts the multi-provider getips pattern, IP validation and Cloudflare trace parsing; IPRay adds whole-response deadlines and independent provider failure handling. Endpoint and UI code are implemented for this project.
 - IPRay new/modified implementation dated 2026-11-30: dashboard UI, styles, provider orchestration, geolocation adapter/server, session history, charts, exports, WebRTC collector, security headers, tests, build and documentation.
+- Additional 2026-11-30 reuse: `frontend/data/connectivity-defaults.js` and `connectivity-import-lists.js` copied into `public/data/`; Chinese import-list labels extracted from `frontend/locales/zh.json`; the associated favicon PNGs copied from `public/favicons/`. Brand icons identify their respective services and remain their owners' marks. The local favicon helper path was adjusted for subdirectory deployment.
+- Additional adaptations: browser no-CORS connectivity protocol from `frontend/components/ConnectivityTest.vue`; STUN/ICE orchestration from `frontend/components/WebRtcTest.vue`; DNS protocols and IPv6 parser from `frontend/utils/dnsleaks/{ipapi,every1dns,myipstack,fastly}.js`; optional quality field mapping from `frontend/utils/ip/transform-ip-data.js`. Reimplemented in `public/lib/diagnostics.js`, `quality.js` and `features.js` with explicit unknown states and bounded timeouts.
+- IPCheck.ing's quality scoring algorithm and native-IP database are not in the upstream open-source repository. IPRay does not claim to reproduce them. Its optional, explicitly labeled reference score is a separate documented rule and is not computed when input flags are absent.
 
 IPRay is distributed as a whole under AGPL-3.0-only, without warranty. The running app links to `/source/ipray-source.tar.gz`, which the build regenerates from the actual preferred source files. Regenerate the archive after modifications.
 
@@ -19,4 +22,8 @@ DM Sans (Latin regular font) is distributed under the SIL Open Font License 1.1.
 
 ## Artwork and icons
 
-The IPRay logomark, abstract globe illustration, glass card and line icons were created specifically for this implementation. The globe is illustrative, not a geographic map. The supplied screenshot was used only as a visual reference; no screenshot assets or account identities were copied into the website.
+The IPRay logomark, cover illustration and line icons were created specifically for this implementation. The supplied screenshots were used only as visual references; no screenshot assets or account identities were copied into the website.
+
+## Natural Earth
+
+`public/data/land.geojson` is Natural Earth's 1:110m land geometry (`ne_110m_land.geojson`), retrieved 2026-11-30 from https://github.com/nvkelso/natural-earth-vector/tree/master/geojson . Natural Earth data is public domain: https://www.naturalearthdata.com/about/terms-of-use/ . The dashboard projects the land geometry and IP coordinates orthographically. IP location remains approximate.

@@ -1,10 +1,12 @@
 // IPRay dashboard — AGPL-3.0-only. All displayed network data is measured.
-import { SOURCES, IPV6_SOURCE, probe, readResponse, compareSources, summarizeSamples, maskIP, collectWebRTC } from './lib/network.js';
+import { SOURCES, IPV6_SOURCE, probe, readResponse, compareSources, summarizeSamples, maskIP } from './lib/network.js';
 import { isValidIP, isValidIPv4, isUsablePublicIP } from './lib/valid-ip.js';
+import { initFeatures } from './lib/features.js';
 import { hydrateIcons } from './lib/icons.js';
 const $ = id => document.getElementById(id);
-const state = { busy: false, hidden: false, results: [], ipv4: null, ipv6: null, geo: null, geoError: null, updated: null, samples: [], history: [], rtc: null };
+const state = { busy: false, hidden: false, results: [], ipv4: null, ipv6: null, geo: null, geoError: null, updated: null, samples: [], history: [] };
 try { const history = JSON.parse(sessionStorage.getItem('ipray.history') || '[]'); state.history = Array.isArray(history) ? history.filter(x => x && typeof x.at === 'string' && (x.ip === null || isValidIP(x.ip))).slice(0, 20) : []; state.hidden = sessionStorage.getItem('ipray.hidden') === 'true'; } catch { /* Storage can be disabled in private browsers. */ }
+const features = initFeatures({ getState: () => state, displayIP: ip => maskIP(ip, state.hidden), toast: message => toast(message), openDialog: (title,content) => openDialog(title,content) });
 hydrateIcons();
 const set = (id, value) => { $(id).textContent = value ?? '—'; };
 const time = value => new Date(value).toLocaleTimeString('zh-CN', { hour12: false });
@@ -17,7 +19,7 @@ function openDialog(title, content) { set('dialog-title', title); $('dialog-body
 function showAbout() {
   const content = element('div');
   // Static, developer-owned HTML only. API/user values always use textContent.
-  content.innerHTML = '<p><strong>清晰的数据，也需要透明的来源。</strong></p><p>公网 IP 由浏览器直接请求 ipify、Cloudflare 与 IP.sb；它们能看到发起请求的网络出口 IP。地理查询会将待查 IP 交给本站服务端，再请求 IPAPI.is，失败时尝试 IP.sb。第三方服务按各自政策处理请求。</p><p>WebRTC 检查仅在你点击后连接 Google STUN 服务，不申请摄像头或麦克风。地图是示意插画，IP 地理信息不是设备的精确定位。HTTP 响应时间不是 ICMP Ping，也不是带宽测速。</p><p>本站无广告或第三方追踪脚本，不写入 IP 访问日志；地理结果只在服务器内存短暂缓存。最近 20 条检测保存在当前标签页的 sessionStorage，可能随浏览器的会话恢复而保留，可在历史记录中手动清除。隐藏地址后，界面和导出的报告都会遮蔽 IP。</p><p>技术来源：<a href="https://github.com/jason5ng32/MyIP" target="_blank" rel="noopener noreferrer">jason5ng32 / MyIP</a>。IP 校验与 Cloudflare trace 解析沿用上游代码。IPRay 修改与新增内容：2026-11-30。</p><p>本程序依据 <a href="./LICENSE">AGPL-3.0</a> 分发，不提供担保。你可按许可证复制、修改与分发；<a href="./source/ipray-source.tar.gz" download>下载本版本完整源码</a>。</p>';
+  content.innerHTML = '<p>公网 IP 由浏览器直接请求 ipify、Cloudflare 与 IP.sb；它们能看到发起请求的网络出口 IP。地理查询会将待查 IP 交给本站服务端，再请求 IPAPI.is，失败时尝试 IP.sb。第三方服务按各自政策处理请求。</p><p>WebRTC 检查仅在你点击后连接 Google、BlackBerry、Twilio 与 Cloudflare STUN 服务，不申请摄像头或麦克风。地球标点依据 IP 数据库的经纬度，非设备精确定位。DNS 测试由浏览器请求 ip-api.com、every1dns.net、myipstack.com 和 Fastly 的随机域名。网站连通性向你选定的网站发出 HTTPS 请求，列表存于 localStorage。手动测速向选定的 Cloudflare 或本站服务器发送约 16.3 MB 数据；HTTP 延迟不是 ICMP Ping。</p><p>本站无广告或第三方追踪脚本，不写入 IP 访问日志；地理结果只在服务器内存短暂缓存。最近 20 条检测保存在当前标签页的 sessionStorage，可能随浏览器的会话恢复而保留，可在历史记录中手动清除。隐藏地址后，界面和导出的报告都会遮蔽 IP。</p><p>技术来源：<a href="https://github.com/jason5ng32/MyIP" target="_blank" rel="noopener noreferrer">jason5ng32 / MyIP</a>。IP 校验、Cloudflare trace 解析、连通性名单与泄露检测协议沿用或改编自上游代码。IPRay 修改与新增内容：2026-11-30。</p><p>本程序依据 <a href="./LICENSE">AGPL-3.0</a> 分发，不提供担保。你可按许可证复制、修改与分发；<a href="./source/ipray-source.tar.gz" download>下载本版本完整源码</a>。</p>';
   openDialog('数据与隐私', content);
 }
 function geoDetails(geo, ip, error) {
@@ -57,6 +59,7 @@ function renderIP() {
 }
 function renderGeo() {
   const geo = state.geo;
+  features.renderGeo(geo);
   set('location-title', geo ? geo.city || geo.country || '位置未知' : state.busy ? '正在定位…' : '位置待确认');
   set('location-region', geo ? geo.provider === 'Cloudflare trace' ? '仅国家级信息 · 详细位置服务暂不可用' : [geo.region, geo.country].filter(Boolean).join(' · ') || '服务未提供位置' : state.geoError || '获取出口 IP 后查询');
   set('geo-isp', geo?.isp || '—'); set('geo-asn', geo?.asn || '—'); set('geo-timezone', geo?.timezone || '—'); set('geo-provider', geo?.provider || 'IP GEOLOCATION');
@@ -99,7 +102,7 @@ async function detect() {
   await Promise.allSettled([...probes, v6]);
   const lookupIP = state.ipv4 || state.ipv6 || state.results.find(r => r.status === 'success')?.ip;
   if (lookupIP) {
-    try { state.geo = await readResponse(`./api/geo?ip=${encodeURIComponent(lookupIP)}`, { timeoutMs:14500 }); }
+    try { state.geo = await readResponse(`./api/geo?ip=${encodeURIComponent(lookupIP)}`, { timeoutMs:21000 }); }
     catch(error) {
       state.geoError = error.message;
       const trace = state.results.find(r => r.id === 'cloudflare' && r.ip === lookupIP && r.countryCode);
@@ -118,22 +121,22 @@ async function detect() {
   toast(successes ? `${successes} 个来源响应成功` : '未获取到 IP，请检查网络后重新检测');
 }
 
-const views = { overview:['网络，一目了然','从一个 IP 开始，了解你的每一次连接。'], network:['让连接，有迹可循','从浏览器出发，检查每一条网络线路。'], privacy:['隐私，心中有数','了解网络暴露的信息，掌握自己的数字边界。'], history:['连接，留下足迹','回看本次会话中的网络变化。'] };
+const views = { overview: '网络总览', network: '网络检测', privacy: '隐私检查', history: '历史记录' };
 function navigate() {
   const key = Object.hasOwn(views, location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
   document.querySelectorAll('.view').forEach(view=>view.hidden=view.id!==`${key}-panel`);
   document.querySelectorAll('.topbar nav a').forEach(a=>{ const selected=a.hash===`#${key}`; a.classList.toggle('active',selected); if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current'); });
-  const title = $("page-title"); title.replaceChildren(document.createTextNode(views[key][0]),element('span','','.')); set('page-subtitle',views[key][1]); document.title=`IPRay — ${views[key][0]}`;
+  set('page-title',views[key]); document.title = `IPRay — ${views[key]}`;
 }
 window.addEventListener('hashchange',navigate); document.querySelectorAll('[data-go]').forEach(button=>button.addEventListener('click',()=>location.hash=button.dataset.go));
 $('refresh').addEventListener('click',detect);
 $('copy-ip').addEventListener('click',async()=>{ if(!state.ipv4||state.hidden)return;try{await navigator.clipboard.writeText(state.ipv4);toast('IP 地址已复制');}catch{toast('无法访问剪贴板，请手动选择 IP 复制');} });
-function renderMask() { $('mask').setAttribute('aria-pressed', String(state.hidden)); $('mask').setAttribute('aria-label',state.hidden?'显示 IP 地址':'隐藏 IP 地址'); $('mask').title=state.hidden?'显示 IP 地址':'隐藏 IP 地址'; renderIP();renderSources();renderHistory();renderRTC(); }
+function renderMask() { $('mask').setAttribute('aria-pressed', String(state.hidden)); $('mask').setAttribute('aria-label',state.hidden?'显示 IP 地址':'隐藏 IP 地址'); $('mask').title=state.hidden?'显示 IP 地址':'隐藏 IP 地址'; renderIP();renderSources();renderHistory();features.renderPrivacy(); }
 $('mask').addEventListener('click',()=>{state.hidden=!state.hidden;if(state.hidden)$('search-ip').value='';try{sessionStorage.setItem('ipray.hidden',String(state.hidden));}catch{}renderMask();$('info-dialog').close();toast(state.hidden?'IP 地址已隐藏，导出报告也将遮蔽地址':'IP 地址已显示');});
 $('theme').addEventListener('click',()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';$('theme').setAttribute('aria-pressed',String(dark));$('theme').setAttribute('aria-label',dark?'切换浅色模式':'切换深色模式');try{localStorage.setItem('ipray.theme',dark?'dark':'light');}catch{}});
 try{if(localStorage.getItem('ipray.theme')==='dark'){$('theme').click();}}catch{}
 $('clear-history').addEventListener('click',()=>{state.history=[];persistHistory();renderHistory();toast('会话记录已清空');});
-for(const id of ['about-open','privacy-about','footer-about'])$(id).addEventListener('click',showAbout);
+for(const id of ['privacy-about','footer-about'])$(id).addEventListener('click',showAbout);
 $('dialog-close').addEventListener('click',()=>$('info-dialog').close());
 $('info-dialog').addEventListener('click',event=>{if(event.target===$('info-dialog')){const r=$('info-dialog').getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)$('info-dialog').close();}});
 $('geo-detail').addEventListener('click',()=>openDialog('当前 IP 详情',geoDetails(state.geo,state.ipv4||state.ipv6,state.geoError||(!state.geo?'尚无地理信息，请完成检测后重试。':null))));
@@ -143,13 +146,13 @@ $('search-form').addEventListener('submit',async event=>{
   if(!isValidIP(ip)){toast('请输入有效的 IPv4 或 IPv6 地址');$('search-ip').focus();return;}
   if(!isUsablePublicIP(ip)){toast('请使用公网 IP；私有、保留与文档地址不支持定位');return;}
   searchBusy=true;$('search-ip').disabled=true;openDialog('IP 查询',element('p','','正在查询，请稍候…'));
-  try{const geo=await readResponse(`./api/geo?ip=${encodeURIComponent(ip)}`,{timeoutMs:14500});if($('info-dialog').open)openDialog('IP 查询结果',geoDetails(geo,ip));}
+  try{const geo=await readResponse(`./api/geo?ip=${encodeURIComponent(ip)}`,{timeoutMs:21000});if($('info-dialog').open)openDialog('IP 查询结果',geoDetails(geo,ip));}
   catch(error){if($('info-dialog').open)openDialog('IP 查询未完成',geoDetails(null,ip,error.message));}
   finally{searchBusy=false;$('search-ip').disabled=false;}
 });
 $('export').addEventListener('click',()=>{
   if(!state.updated){toast('请先完成一次检测');return;}
-  const report={ product:'IPRay',version:'1.0.0',generatedAt:new Date().toISOString(),measuredAt:state.updated,addressesMasked:state.hidden,ipv4:displayIP(state.ipv4),ipv6:displayIP(state.ipv6),geolocation:state.geo,geolocationError:state.geoError,sources:state.results.map(r=>({...r,ip:displayIP(r.ip)})),ipv6Result:state.v6Result?{...state.v6Result,ip:displayIP(state.v6Result.ip)}:null,httpSamples:state.samples,webrtc:state.rtc?.map(r=>({...r,address:state.hidden?'[hidden]':r.address}))||null,notes:['HTTP timings are not ICMP RTT.','Geolocation is approximate.','WebRTC results cannot establish the absence of leaks.']};
+  const report={ product:'IPRay',version:'1.1.0',generatedAt:new Date().toISOString(),measuredAt:state.updated,addressesMasked:state.hidden,ipv4:displayIP(state.ipv4),ipv6:displayIP(state.ipv6),geolocation:state.geo,geolocationError:state.geoError,sources:state.results.map(r=>({...r,ip:displayIP(r.ip)})),ipv6Result:state.v6Result?{...state.v6Result,ip:displayIP(state.v6Result.ip)}:null,httpSamples:state.samples,diagnostics:features.exportData(),notes:['HTTP timings are not ICMP RTT.','Geolocation is approximate.','WebRTC results cannot establish the absence of leaks.']};
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const link=element('a');link.href=url;link.download=`ipray-report-${Date.now()}.json`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('报告已导出');
 });
 let sampling=false;
@@ -168,12 +171,6 @@ $('test-network').addEventListener('click',async()=>{
   await Promise.allSettled([...SOURCES,IPV6_SOURCE].map(async source=>{const result=await probe(source);set(`network-${source.id}`,result.status==='success'?`可达 · ${result.ms} ms`:result.error);addSample(result);}));
   setBusy($('test-network'),false,'重新检测');toast('连通性检测已完成');
 });
-function renderRTC(){if(state.rtc===null)return;const result=$('webrtc-result');result.replaceChildren();if(!state.rtc.length){result.append(element('p','','本次未取得可见地址。浏览器可能使用 mDNS 隐藏地址，或 STUN 请求被网络阻止；不能据此判断没有泄漏。'));return;}
-  for(const item of state.rtc){const label=item.type==='srflx'?'STUN 映射地址':item.type==='host'?'本机候选地址':item.type;const address=state.hidden?'[地址已隐藏]':item.address;result.append(element('p','',`${label}：${address}`));}
-  const publicAddresses=state.rtc.filter(r=>isUsablePublicIP(r.address));const known=[state.ipv4,state.ipv6,...state.results.map(r=>r.ip)].filter(Boolean);const unmatched=publicAddresses.some(r=>!known.includes(r.address));
-  result.append(element('p','fine-print',publicAddresses.length?(unmatched?'发现与已知出口不同的候选地址，请结合代理设置进一步确认。':'可见公网候选地址与本次检测的已知出口一致；这不代表完整的隐私安全评估。'):'只观察到本地或 mDNS 候选，无法确认公网 WebRTC 出口。'));
-}
-$('run-webrtc').addEventListener('click',async()=>{setBusy($('run-webrtc'),true,'正在收集 ICE 候选…');set('webrtc-result','检测中，最长等待约 7 秒…');try{state.rtc=await collectWebRTC();renderRTC();}catch(error){state.rtc=null;set('webrtc-result',`检测未完成：${error.message}`);}finally{setBusy($('run-webrtc'),false,'重新检测');}});
 window.addEventListener('offline',()=>{set('connection-status','浏览器已离线');$('connection-dot').className='status-dot';toast('浏览器已离线，联网后可重新检测');});
 document.querySelector('.skip-link').addEventListener('click',event=>{event.preventDefault();$('main').focus();$('main').scrollIntoView({block:'start'});});
 navigate();initialNetwork();renderHistory();renderCharts();renderMask();detect();

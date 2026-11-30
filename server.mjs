@@ -6,15 +6,17 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isIP } from 'node:net';
 import { isUsablePublicIP } from './public/lib/valid-ip.js';
+import { normalizeQuality } from './public/lib/quality.js';
+import { handleSpeed } from './speed-server.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = existsSync(path.join(root, 'dist/index.html')) ? path.join(root, 'dist') : path.join(root, 'public');
 const cache = new Map();
 const limits = new Map();
 const inFlight = new Map();
-const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.json':'application/json; charset=utf-8', '.woff2':'font/woff2', '.gz':'application/gzip', '.md':'text/plain; charset=utf-8' };
+const MIME = { '.png':'image/png', '.webp':'image/webp', '.geojson':'application/json; charset=utf-8', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.json':'application/json; charset=utf-8', '.woff2':'font/woff2', '.gz':'application/gzip', '.md':'text/plain; charset=utf-8' };
 export const SECURITY_HEADERS = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.ipify.org https://api6.ipify.org https://www.cloudflare.com https://api.ip.sb; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
   'X-Content-Type-Options':'nosniff', 'X-Frame-Options':'DENY', 'Referrer-Policy':'no-referrer',
   'Permissions-Policy':'camera=(), microphone=(), geolocation=()', 'Cache-Control':'no-store',
 };
@@ -33,9 +35,24 @@ export function normalizeGeo(data, provider) {
       isp:clean(typeof data.company === 'string' ? data.company : data.company?.name || data.asn?.org),
       asn:clean(typeof data.asn === 'string' ? data.asn : data.asn?.asn ? `AS${data.asn.asn}${data.asn.org ? ` · ${data.asn.org}` : ''}` : null),
       timezone:clean(data.location?.timezone || data.timezone),
+      latitude:coordinate(data.location?.latitude ?? data.lat,90), longitude:coordinate(data.location?.longitude ?? data.lon,180),
+      countryCode:clean(data.location?.country_code || data.country_code), quality:normalizeQuality(data,provider),
     };
   }
-  return { provider, country:clean(data.country), city:clean(data.city), region:clean(data.region), isp:clean(data.isp || data.organization), asn:typeof data.asn === 'number' ? `AS${data.asn}` : clean(data.asn), timezone:clean(data.timezone) };
+  return { provider, country:clean(data.country), countryCode:clean(data.country_code), city:clean(data.city), region:clean(data.region), isp:clean(data.isp || data.organization), asn:typeof data.asn === 'number' ? `AS${data.asn}` : clean(data.asn), timezone:clean(data.timezone), latitude:coordinate(data.latitude,90),longitude:coordinate(data.longitude,180),quality:normalizeQuality(data,provider) };
+}
+const coordinate = (value,max) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value)<=max ? value : null;
+
+async function queryAdvanced(ip,fetcher) {
+  if (!process.env.IPCHECKING_API_KEY || !process.env.IPCHECKING_API_ENDPOINT) return null;
+  try {
+    const endpoint=new URL(process.env.IPCHECKING_API_ENDPOINT);
+    if(endpoint.protocol!=='https:' || endpoint.username || endpoint.password)return null;
+    endpoint.pathname=endpoint.pathname.replace(/\/$/,'')+'/ipinfo';
+    endpoint.search=''; endpoint.searchParams.set('ip',ip);endpoint.searchParams.set('key',process.env.IPCHECKING_API_KEY);endpoint.searchParams.set('lang','zh');
+    const response=await fetcher(endpoint,{signal:AbortSignal.timeout(6000),redirect:'error',headers:{Accept:'application/json'}});
+    return response.ok ? normalizeQuality(await response.json(),'IPCheck.ing') : null;
+  } catch { return null; }
 }
 
 async function queryGeo(ip, fetcher) {
@@ -53,6 +70,7 @@ async function queryGeo(ip, fetcher) {
         if (body.ip && body.ip !== ip && !ip.includes(':')) continue;
         const data = normalizeGeo(body, provider);
         if (!data.country && !data.isp && !data.city) continue;
+        const advanced=await queryAdvanced(ip,fetcher);if(advanced)data.quality=advanced;
         if (cache.size >= 200) cache.delete(cache.keys().next().value);
         cache.set(ip, { data, expires:Date.now() + 300000 }); return data;
       } catch { /* Fixed allowlisted fallback; no upstream errors/keys in responses. */ }
@@ -66,8 +84,9 @@ export function createServer({ fetcher = fetch } = {}) {
   return http.createServer(async (req, res) => {
     for (const [key, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(key,value);
     const send = (status, body) => { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
-    if (!['GET','HEAD'].includes(req.method)) { res.setHeader('Allow','GET, HEAD'); return send(405,{error:'不支持的请求方法'}); }
     let url;try { url = new URL(req.url,'http://localhost'); } catch { return send(400,{error:'无效请求'}); }
+    if(url.pathname.startsWith('/api/speed/'))return handleSpeed(req,res,url,clientAddress(req));
+    if (!['GET','HEAD'].includes(req.method)) { res.setHeader('Allow','GET, HEAD'); return send(405,{error:'不支持的请求方法'}); }
     if (url.pathname === '/api/geo') {
       if (req.method !== 'GET') return send(405,{error:'查询接口只接受 GET'});
       const ip = url.searchParams.get('ip');
