@@ -79,3 +79,5 @@ Cloudflare 端点受网络和服务验证策略限制。自动模式失败后从
 3. 本地设置 `.env` 中的 `IPAPI_KEY`；生产环境在 root 所有、权限 0600 的 `/etc/ipray.env` 中设置，然后 `systemctl restart ipray`。不要在前端、Git 或公开截图中放密钥。
 
 服务端向 IPAPI.is 固定地址用 POST JSON 传递密钥，仅返回归一化后的公开地理/风险字段。遇到 403/429 会遵守 Retry-After 并冷却回退，避免持续耗用或撞击配额。免费密钥可提供风险标记并启用 IPRay 参考分；不提供 IPCheck.ing 私有评分或原生性。DNS 随机查询标签兼容没有 `crypto.randomUUID` 的浏览器环境。
+
+主域名发生连接超时等传输错误时，有密钥查询尝试官方 `sg.ipapi.is` 节点一次；认证或限额拒绝不切换节点。Node 双栈连接尝试等待 1.5 秒，适配当前服务器跨境 IPv4 路由；完整请求仍有 6 秒截止时间。官方节点说明：https://ipapi.is/developers.html#api-servers 。

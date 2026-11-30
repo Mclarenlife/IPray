@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isIP } from 'node:net';
+import { isIP, setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { isUsablePublicIP } from './public/lib/valid-ip.js';
 import { normalizeQuality } from './public/lib/quality.js';
 import { handleSpeed } from './speed-server.mjs';
@@ -59,7 +59,14 @@ export function createIPAPIClient(fetcher, key=process.env.IPAPI_KEY, clock=Date
   let cooldownUntil=0;
   return async ip=>{
     if(clock()<cooldownUntil)return null;
-    const response=await fetcher('https://api.ipapi.is/',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({q:ip,...(key?{key}:{})}),signal:AbortSignal.timeout(6000),redirect:'error'});
+    const request=url=>fetcher(url,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({q:ip,...(key?{key}:{})}),signal:AbortSignal.timeout(6000),redirect:'error'});
+    let response;
+    try {response=await request('https://api.ipapi.is/');}
+    catch(error){
+      // Official regional host; transport failures only. Never retry quota/auth refusals.
+      if(!key)throw error;
+      response=await request('https://sg.ipapi.is/');
+    }
     if(response.status===429||response.status===403){
       const seconds=Number(response.headers.get('retry-after'));
       const midnight=Math.ceil((new Date(clock()).setUTCHours(24,0,0,0)-clock())/1000);
@@ -126,6 +133,8 @@ export function createServer({ fetcher = fetch } = {}) {
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  // Some upstream IPv4 routes need more than Node's default 250 ms before IPv6 fallback.
+  setDefaultAutoSelectFamilyAttemptTimeout(1500);
   const port=Number(process.env.PORT||4317);const host=process.env.HOST||'127.0.0.1';
   const server=createServer();server.listen(port,host,()=>console.log(`IPRay is ready: http://${host}:${port}`));
   server.on('error',error=>{console.error(`Unable to start IPRay: ${error.code}`);process.exitCode=1;});

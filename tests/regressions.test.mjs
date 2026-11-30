@@ -57,3 +57,10 @@ test('IPAPI rate limits back off instead of repeatedly spending quota or trigger
   const client=createIPAPIClient(async()=>{requests++;return new Response('{}',{status:429,headers:{'Retry-After':'120'}});},'test-key',()=>now);
   await client('1.1.1.1');assert.equal(await client('8.8.8.8'),null);assert.equal(requests,1);now+=120001;await client('8.8.8.8');assert.equal(requests,2);
 });
+
+test('keyed IPAPI transport failures use only its official regional fallback',async()=>{
+  const requests=[];
+  const client=createIPAPIClient(async(url,init)=>{requests.push(url);assert.equal(JSON.parse(init.body).key,'test-key');if(requests.length===1)throw new TypeError('network');return new Response('{}');},'test-key');
+  assert.equal((await client('1.1.1.1')).status,200);assert.deepEqual(requests,['https://api.ipapi.is/','https://sg.ipapi.is/']);
+  let calls=0;const denied=createIPAPIClient(async()=>{calls++;return new Response('{}',{status:403});},'test-key');await denied('1.1.1.1');assert.equal(calls,1);
+});
