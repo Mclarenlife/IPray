@@ -23,7 +23,7 @@ node --env-file-if-exists=.env server.mjs
 - 首页网站连通性：7 个默认网站、27 个国家/主题导入包、自定义 HTTPS 目标，最多 60 个；沿用 MyIP 默认 10 轮 / 500 ms 间隔，可设 1–60 轮和 0.5–5 秒间隔。每站保留最近 100 条真实采样（含失败），支持查看时间/轮次、跨刷新保留或清空。
 - 下载、上传、HTTP 延迟与抖动测速，默认自动选择节点，Cloudflare 失败后重新测本站服务器并注明实际节点。也可手选节点；每节点最多约 16.3 MB，自动回退最多约 32.5 MB，可随时停止。
 - 4 节点 WebRTC 检查，展示公网候选、网络、地区和 SDP/ICE 日志；4 来源 DNS 随机域名出口检测，均由浏览器发起。
-- IP 类型、匿名网络、滥用标记、原生性与质量分卡片；缺失字段标记为未提供。
+- IP 属性与风险卡片：分别展示代理、VPN、Tor 和滥用结果；仅显示数据源已返回的属性，隐藏缺失项，不计算自定义质量分。
 - Natural Earth 地理轮廓，按当前 IP 经纬度绘制地球标点；无坐标时不显示标点。
 - 会话历史（20 条）、JSON 报告下载、复制 IP、地址遮蔽、深浅主题。
 - 手机/平板/桌面响应式布局；原生语义 HTML、键盘导航、跳转链接、对话框焦点、状态通知和减少动画偏好。
@@ -66,7 +66,7 @@ node scripts/build.mjs
 
 ## IP 质量数据与测速边界
 
-IPAPI.is 匿名响应可能仅含地理信息；完整风险标记需要在服务端设置 IPAPI_KEY。IPRay 参考分 v1 只在数据中心、代理、VPN、Tor、滥用这 5 个布尔标记全部存在时计算：100 分起，依次扣 15/20/15/35/40 分，最低为 0。这是公开参考规则，不是 MyIP 截图中私有 IPCheck.ing 的评分。
+IPAPI.is 匿名响应可能仅含地理信息；完整风险标记需要在服务端设置 IPAPI_KEY。不计算 IPRay 自定义质量分；接口中的 score 保留为 null。代理、VPN、Tor 分别展示检测到或未检测到，缺失属性在首页摘要和展开详情中均隐藏。
 
 完整 IPCheck.ing 评分与原生性可通过 IPCHECKING_API_ENDPOINT 和 IPCHECKING_API_KEY 接入。没有服务凭据时，这些字段显示“未提供”，不会根据国家匹配或缺失标记推断安全。服务器仅向配置的 HTTPS 服务请求，API 密钥永不发送给浏览器。
 
@@ -78,6 +78,6 @@ Cloudflare 端点受网络和服务验证策略限制。自动模式失败后从
 2. 登录 https://ipapi.is/app/ ，在账户后台复制 API Key。官方免费计划目前提供 1,000 次/天，无需信用卡；以 https://ipapi.is/developers.html 的说明为准。
 3. 本地设置 `.env` 中的 `IPAPI_KEY`；生产环境在 root 所有、权限 0600 的 `/etc/ipray.env` 中设置，然后 `systemctl restart ipray`。不要在前端、Git 或公开截图中放密钥。
 
-服务端向 IPAPI.is 固定地址用 POST JSON 传递密钥，仅返回归一化后的公开地理/风险字段。遇到 403/429 会遵守 Retry-After 并冷却回退，避免持续耗用或撞击配额。免费密钥可提供风险标记并启用 IPRay 参考分；不提供 IPCheck.ing 私有评分或原生性。DNS 随机查询标签兼容没有 `crypto.randomUUID` 的浏览器环境。
+服务端向 IPAPI.is 固定地址用 POST JSON 传递密钥，仅返回归一化后的公开地理/风险字段。遇到 403/429 会遵守 Retry-After 并冷却回退，避免持续耗用或撞击配额。免费密钥可提供风险标记；不提供 IPCheck.ing 私有评分或原生性。DNS 随机查询标签兼容没有 `crypto.randomUUID` 的浏览器环境。
 
 主域名发生连接超时等传输错误时，有密钥查询尝试官方 `sg.ipapi.is` 节点一次；认证或限额拒绝不切换节点。Node 双栈连接尝试等待 1.5 秒，适配当前服务器跨境 IPv4 路由；完整请求仍有 6 秒截止时间。官方节点说明：https://ipapi.is/developers.html#api-servers 。

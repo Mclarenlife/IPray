@@ -3,7 +3,7 @@ import { DEFAULT_LIST_MEMBERS, IMPORT_LISTS, SYSTEM_IMPORT_LIST } from '../data/
 import { sanitizeTargets, safeTarget, STUN_SERVERS, probeSTUN, DNS_PROVIDERS, probeDNS, runSpeedWithFallback } from './diagnostics.js';
 import {connectivitySettings,restoreHistory,appendSample,sampleRounds,HISTORY_LIMIT} from './connectivity.js';
 import {requestId} from './compat.js';
-import { FLAG_LABELS, globePoint } from './quality.js';
+import { qualityDisplay, globePoint } from './quality.js';
 import { readResponse } from './network.js';
 
 const $ = id => document.getElementById(id);
@@ -175,16 +175,14 @@ export function initFeatures({ getState, displayIP, toast, openDialog }) {
   }
   function renderGeo(data){
     currentGeo=data;drawGlobe();const quality=data?.quality;
-    set('quality-provider',quality?.provider||data?.provider||'等待数据');set('quality-type',quality?.type||'未提供');
-    set('quality-native',quality?.flags?.isNative===true?'原生':quality?.flags?.isNative===false?'非原生':'未提供');
-    const anonymous=['isProxy','isVPN','isTor','isRelay','isResidentialProxy'];
-    const found=anonymous.filter(k=>quality?.flags?.[k]===true).map(k=>FLAG_LABELS[k]);
-    set('quality-anonymity',found.length?found.join('、'):anonymous.every(k=>quality?.flags?.[k]===false)?'未检测到':'数据不完整');
-    set('quality-abuse',quality?.abuse||(quality?.flags?.isAbuser===true?'有滥用记录':quality?.flags?.isAbuser===false?'未检测到':'未提供'));
-    const hasScore=typeof quality?.score==='number';set('quality-score',hasScore?quality.score:'—');$('quality-progress').value=hasScore?quality.score:0;
-    set('quality-score-label',hasScore?(quality.provider==='IPCheck.ing'?'IPCheck.ing 综合评分':'IPRay 参考分 · 查看规则'):'数据源未提供');
-    set('quality-explanation',quality?.method||'当前数据源未提供 IP 风险画像。不会将缺失字段视为安全，也不会根据 ASN 注册国家推断原生性。');
-    $('quality-flags').replaceChildren(...Object.entries(FLAG_LABELS).map(([key,label])=>row(label,quality?.flags?.[key]===true?'是':quality?.flags?.[key]===false?'否':'未提供')));
+    set('quality-provider',quality?.provider||data?.provider||'等待数据');
+    const view=qualityDisplay(quality);
+    $('quality-fields').replaceChildren(...view.fields.map(([label,value])=>row(label,value)));
+    $('quality-fields').hidden=!view.fields.length;
+    $('quality-empty').hidden=!!(view.fields.length||view.attributes.length);
+    set('quality-empty',data?'暂无可用的 IP 属性，请稍后重新检测。':'正在获取 IP 属性…');
+    $('quality-details').hidden=!view.attributes.length;
+    $('quality-flags').replaceChildren(...view.attributes.map(([label,value])=>row(label,value)));
     renderPrivacy();
   }
   function exportData(){const hidden=getState().hidden;return {connectivitySettings:siteSettings,connectivity:targets.map(t=>({name:t.name,url:t.url,samples:siteResults.get(t.url)||[]})),speed,

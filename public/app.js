@@ -152,7 +152,7 @@ $('search-form').addEventListener('submit',async event=>{
 });
 $('export').addEventListener('click',()=>{
   if(!state.updated){toast('请先完成一次检测');return;}
-  const report={ product:'IPRay',version:'1.2.0',generatedAt:new Date().toISOString(),measuredAt:state.updated,addressesMasked:state.hidden,ipv4:displayIP(state.ipv4),ipv6:displayIP(state.ipv6),geolocation:state.geo,geolocationError:state.geoError,sources:state.results.map(r=>({...r,ip:displayIP(r.ip)})),ipv6Result:state.v6Result?{...state.v6Result,ip:displayIP(state.v6Result.ip)}:null,httpSamples:state.samples,diagnostics:features.exportData(),notes:['HTTP timings are not ICMP RTT.','Geolocation is approximate.','WebRTC results cannot establish the absence of leaks.']};
+  const report={ product:'IPRay',version:'1.2.1',generatedAt:new Date().toISOString(),measuredAt:state.updated,addressesMasked:state.hidden,ipv4:displayIP(state.ipv4),ipv6:displayIP(state.ipv6),geolocation:state.geo,geolocationError:state.geoError,sources:state.results.map(r=>({...r,ip:displayIP(r.ip)})),ipv6Result:state.v6Result?{...state.v6Result,ip:displayIP(state.v6Result.ip)}:null,httpSamples:state.samples,diagnostics:features.exportData(),notes:['HTTP timings are not ICMP RTT.','Geolocation is approximate.','WebRTC results cannot establish the absence of leaks.']};
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const link=element('a');link.href=url;link.download=`ipray-report-${Date.now()}.json`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('报告已导出');
 });
 let sampling=false;

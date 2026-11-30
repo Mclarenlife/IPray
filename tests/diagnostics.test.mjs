@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {safeTarget,sanitizeTargets,probeWebsite,parseRemoteAddress,parseCandidate,probeSTUN,runSpeedTest,speedMbps} from '../public/lib/diagnostics.js';
-import {normalizeQuality,globePoint} from '../public/lib/quality.js';
+import {normalizeQuality,qualityDisplay,globePoint} from '../public/lib/quality.js';
 import {normalizeGeo,createServer} from '../server.mjs';
 
 test('custom target validation, hostname dedupe and list cap',()=>{
@@ -32,7 +32,7 @@ test('WebRTC distinguishes host-only ICE from successful STUN and always closes'
 });
 test('missing reputation flags remain unknown and never become a 100 score',()=>{
   const missing=normalizeQuality({company:'ISP'});assert.equal(missing.score,null);assert.equal(missing.flags.isNative,null);assert.equal(missing.flags.isAbuser,null);
-  const full=normalizeQuality({is_datacenter:true,is_proxy:false,is_vpn:false,is_tor:false,is_abuser:false});assert.equal(full.score,85);assert.match(full.method,/参考分/);assert.equal(full.flags.isNative,null);
+  const full=normalizeQuality({is_datacenter:true,is_proxy:false,is_vpn:false,is_tor:false,is_abuser:false});assert.equal(full.score,null);assert.match(full.method,/不计算质量分/);assert.equal(full.flags.isNative,null);
   const advanced=normalizeQuality({advancedData:{score:75,operatorType:'Business',tags:{isNative:false},dimensions:{reputation:{level:'none'}}}},'IPCheck.ing');assert.equal(advanced.score,75);assert.equal(advanced.flags.isNative,false);assert.equal(advanced.abuse,'未检测到');
   assert.equal(normalizeQuality({advancedData:'quota_exceeded'},'IPCheck.ing'),null);
 });
@@ -41,6 +41,15 @@ test('geo handles anonymous/nested coordinates and globe projects hemispheres',(
   const b=normalizeGeo({location:{latitude:-33,longitude:151}},'IPAPI.is');assert.equal(b.longitude,151);
   assert.equal(normalizeGeo({latitude:999,longitude:'34'},'IP.sb').latitude,null);
   assert.deepEqual(globePoint(0,0),{x:170,y:111,visible:true});assert.ok(globePoint(45,45).x>170);assert.ok(globePoint(45,45).y<111);assert.equal(globePoint(180,0).visible,false);assert.equal(globePoint(null,0),null);
+});
+
+test('risk display hides absent attributes while retaining explicit negative results',()=>{
+  const partial=qualityDisplay(normalizeQuality({is_proxy:false,is_vpn:true}));
+  assert.deepEqual(partial.fields,[['代理','未检测到'],['VPN','检测到']]);
+  assert.deepEqual(partial.attributes,[['代理','否'],['VPN','是']]);
+  assert.deepEqual(qualityDisplay(null),{fields:[],attributes:[]});
+  const full=qualityDisplay(normalizeQuality({is_proxy:false,is_vpn:false,is_tor:false}));
+  assert.deepEqual(full.fields,[['代理','未检测到'],['VPN','未检测到'],['Tor','未检测到']]);
 });
 test('speed measurement consumes response bytes, uses bounded payloads and handles cancellation',async()=>{
   const updates=[],calls=[];let now=0;

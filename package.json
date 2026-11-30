@@ -1,6 +1,6 @@
 {
   "name": "ipray",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "A focused IP and network dashboard, powered by techniques from MyIP.",
   "type": "module",

@@ -22,13 +22,18 @@ export function normalizeQuality(data = {}, provider = 'IPAPI.is') {
   if(data.egress_service?.type==='private_relay'&&/icloud|apple/i.test(data.egress_service.provider||''))flags.isRelay=true;
   const category = data.company?.type || data.asn?.type;
   type = flags.isMobile === true ? '移动网络' : flags.isDatacenter === true ? '托管 / 数据中心' : ({isp:'ISP 网络',business:'商业线路',hosting:'托管 / 数据中心',education:'教育网络',government:'政府网络'})[category] || null;
-  // Missing flags never count as safe. This documented heuristic is NOT MyIP's private score.
-  const weights = {isDatacenter:15,isProxy:20,isVPN:15,isTor:35,isAbuser:40};
-  if (Object.keys(weights).every(key => flags[key] !== null)) {
-    score = Math.max(0,100-Object.entries(weights).reduce((sum,[key,weight])=>sum+(flags[key]?weight:0),0));
-    method = 'IPRay 参考分 v1：起始 100；数据中心 −15、代理 −20、VPN −15、Tor −35、滥用记录 −40，最低 0。仅在这 5 个标记均有数据时计算，不等同于 IPCheck.ing 综合评分，也不保证特定网站可用。IPAPI.is 不提供原生性。';
-  } else method = '当前响应未提供完整风险标记，无法计算质量分。IPAPI.is 的匿名接口通常只提供地理信息；完整标记需要服务 API Key。原生性和 IPCheck.ing 综合分需单独的数据服务。';
+  method = '仅展示 IPAPI.is 已返回的属性与检测标记，未返回的属性不显示。未检测到不代表不存在风险；本站不计算质量分。';
   return { provider, flags, score, type, method };
+}
+
+export function qualityDisplay(quality) {
+  const flags=quality?.flags||{}, fields=[];
+  if(quality?.type)fields.push(['类型',quality.type]);
+  if(typeof flags.isNative==='boolean')fields.push(['原生性',flags.isNative?'原生':'非原生']);
+  if(quality?.abuse)fields.push(['滥用行为',quality.abuse]);
+  else if(typeof flags.isAbuser==='boolean')fields.push(['滥用行为',flags.isAbuser?'检测到滥用记录':'未检测到']);
+  for(const key of ['isProxy','isVPN','isTor'])if(typeof flags[key]==='boolean')fields.push([FLAG_LABELS[key],flags[key]?'检测到':'未检测到']);
+  return {fields,attributes:Object.entries(FLAG_LABELS).filter(([key])=>typeof flags[key]==='boolean').map(([key,label])=>[label,flags[key]?'是':'否'])};
 }
 
 export function globePoint(longitude, latitude, center = 0) {

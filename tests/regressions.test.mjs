@@ -50,7 +50,7 @@ test('cancellation never starts another speed node',async()=>{
 });
 test('API key is sent only in POST body and keyed flags normalize without exposing it',async()=>{
   const client=createIPAPIClient(async(url,init)=>{assert.equal(url,'https://api.ipapi.is/');assert.equal(init.method,'POST');assert.deepEqual(JSON.parse(init.body),{q:'1.1.1.1',key:'test-only-key'});return new Response(JSON.stringify({key:'test-only-key',country:'Example',is_datacenter:true,is_vpn:false,is_proxy:false,is_tor:false,is_abuser:false,is_satellite:true,is_crawler:'ExampleBot'}));},'test-only-key');
-  const geo=normalizeGeo(await(await client('1.1.1.1')).json(),'IPAPI.is');assert.equal(geo.quality.score,85);assert.equal(geo.quality.flags.isSatellite,true);assert.equal(geo.quality.flags.isCrawler,true);assert.ok(!JSON.stringify(geo).includes('test-only-key'));
+  const geo=normalizeGeo(await(await client('1.1.1.1')).json(),'IPAPI.is');assert.equal(geo.quality.score,null);assert.equal(geo.quality.flags.isSatellite,true);assert.equal(geo.quality.flags.isCrawler,true);assert.ok(!JSON.stringify(geo).includes('test-only-key'));
 });
 test('IPAPI rate limits back off instead of repeatedly spending quota or triggering blocks',async()=>{
   let requests=0,now=100000;
