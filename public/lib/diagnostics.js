@@ -137,7 +137,11 @@ export async function runSpeedTest({ signal, onUpdate, target = 'cloudflare', fe
         const transferred = phase === 'download' ? result.bytes : size;
         totalBytes += transferred; totalMs += result.ms; state.bytes += transferred;
         state[phase] = speedMbps(totalBytes, totalMs); state.samples.push({ phase, mbps: speedMbps(transferred, result.ms) }); state.progress += 100 / 11; update();
+        // Once a transfer spans a useful measurement window, larger payloads
+        // only waste data and can time out on slow links (including this host).
+        if (result.ms >= 1200) break;
       }
+      state.progress = phase === 'download' ? 800 / 11 : 100; update();
     }
     state.status = 'complete'; state.progress = 100;
   } catch (error) {

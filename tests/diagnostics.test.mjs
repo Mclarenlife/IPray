@@ -56,3 +56,9 @@ test('same-origin speed API rejects oversize and cross-site requests; transfers 
   const response=await fetch(base+'/api/speed/download?bytes=1000');assert.equal((await response.arrayBuffer()).byteLength,1000);assert.equal(response.headers.get('cache-control'),'no-store');
   const upload=await fetch(base+'/api/speed/upload',{method:'POST',body:new Uint8Array(1234)});assert.equal((await upload.json()).received,1234);
 });
+
+test('slow links stop growing payloads and still measure both download and upload',async()=>{
+  let now=0;const calls=[];
+  const result=await runSpeedTest({signal:new AbortController().signal,onUpdate:()=>{},clock:()=>now+=2000,fetcher:async(url,init)=>{calls.push(url);return new Response(new Uint8Array(init.method==='POST'?0:Number(new URL(url).searchParams.get('bytes'))));}});
+  assert.equal(result.status,'complete');assert.equal(result.progress,100);assert.equal(result.bytes,1250000);assert.equal(calls.length,7);assert.ok(result.download>0);assert.ok(result.upload>0);assert.ok(!calls.some(url=>url.includes('bytes=8000000')));
+});
